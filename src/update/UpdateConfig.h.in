@@ -1,0 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Pinho
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+#cmakedefine01 EDITOR_ENABLE_UPDATES
+#define EDITOR_UPDATE_REPOSITORY "@EDITOR_UPDATE_REPOSITORY@"
+#define EDITOR_UPDATE_PUBLIC_KEY "@EDITOR_UPDATE_PUBLIC_KEY@"
+#define EDITOR_APP_VERSION "@PROJECT_VERSION@"

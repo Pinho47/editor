@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Pinho
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+pefile==2024.8.26

@@ -1,0 +1,48 @@
+name: Prepare reviewed release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Clean production build and tests
+        shell: pwsh
+        run: ./scripts/ci_build.ps1 -ReleaseBuild
+      - name: Corresponding Qt sources and Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://download.qt.io/archive/qt/6.8/6.8.3/single/qt-everywhere-src-6.8.3.tar.xz' -OutFile build/dependencies/qt-everywhere-src-6.8.3.tar.xz
+          Invoke-WebRequest 'https://download.qt.io/archive/qt/6.8/6.8.3/single/qt-everywhere-src-6.8.3.tar.xz.sha256' -OutFile build/dependencies/qt-source.sha256
+          $expected = ((Get-Content build/dependencies/qt-source.sha256 -Raw).Trim() -split '\s+')[0]
+          if ((Get-FileHash build/dependencies/qt-everywhere-src-6.8.3.tar.xz -Algorithm SHA256).Hash -ne $expected) { throw 'Qt source checksum mismatch' }
+          choco install innosetup --version=6.7.3 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+      - name: Package, validate and sign
+        shell: pwsh
+        env:
+          EDITOR_UPDATE_SIGNING_KEY: ${{ secrets.EDITOR_UPDATE_SIGNING_KEY }}
+        run: python scripts/package_release.py --iscc 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+      - name: Create draft for maintainer review
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = @(Get-ChildItem dist/release -File | ForEach-Object { $_.FullName })
+          gh release create $env:RELEASE_TAG @assets --verify-tag --draft --generate-notes --title "Editor $env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed' }
