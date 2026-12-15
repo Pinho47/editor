@@ -79,6 +79,8 @@ class ProjectViewModel : public QObject {
     Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportProgressChanged)
     Q_PROPERTY(bool exportCanRetryOnCpu READ exportCanRetryOnCpu NOTIFY exportProgressChanged)
     Q_PROPERTY(double exportElapsedSeconds READ exportElapsedSeconds NOTIFY exportProgressChanged)
+    Q_PROPERTY(double exportRemainingSeconds READ exportRemainingSeconds NOTIFY exportProgressChanged)
+    Q_PROPERTY(double exportFramesPerSecond READ exportFramesPerSecond NOTIFY exportProgressChanged)
     Q_PROPERTY(QString exportedFilePath READ exportedFilePath NOTIFY exportProgressChanged)
 
      
@@ -175,6 +177,9 @@ public:
     [[nodiscard]] QString exportStatus() const { return m_exportStatus; }
     [[nodiscard]] bool exportCanRetryOnCpu() const { return m_exportCanRetryOnCpu; }
     [[nodiscard]] double exportElapsedSeconds() const { return m_exportElapsedSeconds; }
+    // Estimativa do tempo restante em segundos; negativa enquanto ainda não há medição confiável.
+    [[nodiscard]] double exportRemainingSeconds() const { return m_exportRemainingSeconds; }
+    [[nodiscard]] double exportFramesPerSecond() const { return m_exportFramesPerSecond; }
     [[nodiscard]] QString exportedFilePath() const { return m_exportedFilePath; }
     Q_INVOKABLE bool revealExportedFile();
     [[nodiscard]] QString statusMessage() const { return m_statusMessage; }
@@ -349,6 +354,7 @@ signals:
 
 private:
     void finishExport(bool success, const QString& message, const QString& outputPath = {});
+    void updateExportProgress(int64_t framesDone, int64_t totalFrames);
 
 private slots:
     void onPlaybackTimerTick();
@@ -503,6 +509,10 @@ private:
     bool m_exportCanRetryOnCpu{false};
     QElapsedTimer m_exportClock;
     double m_exportElapsedSeconds{0.0};
+    double m_exportRemainingSeconds{-1.0};
+    double m_exportFramesPerSecond{0.0};
+    int64_t m_exportRateFrames{-1};
+    double m_exportRateSeconds{0.0};
     QString m_exportedFilePath;
     std::atomic<bool> m_exportCancel{false};
 

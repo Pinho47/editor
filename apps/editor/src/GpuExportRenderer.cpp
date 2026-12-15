@@ -109,6 +109,10 @@ core::Result<bool> GpuExportRenderer::render(const timeline::Project& project, c
         || !zero(clip->colorTemperature) || !clip->transitionFromClipId.empty() || !clip->transitionToClipId.empty())
         return renderComposited(project,time);
     if (m->assetId == asset->id && m->unsupported) return renderComposited(project,time);
+    if (asset->width > 0 && asset->height > 0) {
+        const QSize assetFit = TimelineCompositor::fitInside(asset->width, asset->height, m->width, m->height);
+        if (assetFit.width() > asset->width || assetFit.height() > asset->height) return renderComposited(project,time);
+    }
     if (m->assetId != asset->id) {
         m->decoder.close(); m->assetId.clear();
         av_frame_unref(m->current); av_frame_unref(m->next);
@@ -135,6 +139,9 @@ core::Result<bool> GpuExportRenderer::render(const timeline::Project& project, c
     const auto* hwFrames = reinterpret_cast<AVHWFramesContext*>(picture->hw_frames_ctx->data);
     if (hwFrames->sw_format != AV_PIX_FMT_NV12) { m->unsupported = true; return renderComposited(project,time); }
     const QSize fit = TimelineCompositor::fitInside(picture->width, picture->height, m->width, m->height);
+    // Ampliação (ex.: fonte 1080p exportada em 4K) não passa pelo escalonador do driver, que é
+    // praticamente bilinear e deixa a imagem com cara de resolução menor. A composição usa Lanczos.
+    if (fit.width() > picture->width || fit.height() > picture->height) return renderComposited(project,time);
     auto processed = m->processor.process(picture, (m->width - fit.width()) / 2, (m->height - fit.height()) / 2,
         fit.width(), fit.height(), m->output);
     if (!processed) return core::Result<bool>::error(processed.error());

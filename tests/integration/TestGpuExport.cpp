@@ -87,6 +87,23 @@ int main(int argc, char** argv) {
         clips.push_back(clip); fallback(); clips.pop_back();
         require(gpu.render(project, at(11.99)).value(), "Last picture unavailable");
         require(gpu.render(project, at(.2)).value(), "Backward seek failed");
+        {
+            // Ampliação (320x180 -> 640x360) deve passar pela composição com Lanczos,
+            // não pelo escalonador do processador de vídeo do driver.
+            app::GpuExportRenderer upscaler;
+            require(upscaler.initialize(640, 360).isOk(), "Upscale renderer unavailable");
+            const auto upscaled = upscaler.render(project, at(1));
+            require(upscaled.isOk() && upscaled.value(), "Upscaled frame did not render on GPU");
+            const QImage composed = upscaler.readbackRgba();
+            require(composed.size() == QSize(640, 360), "Upscaled frame did not use the GPU composition");
+            const QRgb center = composed.pixel(320, 180);
+            require(qRed(center) + qGreen(center) + qBlue(center) > 90, "Upscaled GPU picture is blank");
+            AVFrame* nv12 = av_frame_alloc(); require(nv12, "Frame allocation failed");
+            require(av_hwframe_transfer_data(nv12, upscaler.frame(), 0) >= 0, "Upscaled readback failed");
+            require(nv12->width == 640 && nv12->height == 360 && nv12->data[0][180 * nv12->linesize[0] + 320] > 30,
+                    "Upscaled encoder surface is wrong");
+            av_frame_free(&nv12);
+        }
 
         {
             QTemporaryDir unicodeDir;

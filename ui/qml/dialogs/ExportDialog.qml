@@ -520,111 +520,123 @@ Dialog {
             Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-            height: 1
-            color: theme.border
-        
-            Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-        }
-
-        ColumnLayout {
-            objectName: "exportProgressSection"
-            Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-            spacing: 6
-            visible: projectVm.isExporting || root.exportCompleted
-
-            RowLayout {
-                Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                Text { font.family: theme.fontFamily;
-                    text: projectVm.exportStatus
-                    color: theme.textPrimary
-                    font.pixelSize: 11
-                    Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                    elide: Text.ElideRight
-                
-                    Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-                }
-                Text { font.family: theme.fontFamily;
-                    text: Math.round(projectVm.exportProgress * 100) + "%"
-                    color: theme.textPrimary
-                    font.pixelSize: 11
-                    font.bold: true
-                
-                    Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                height: 6
-                color: theme.surfaceHover
-                radius: 3
-                clip: true
-
-                Rectangle {
-                    width: parent.width * Math.min(1.0, Math.max(0.0, projectVm.exportProgress))
-                    height: parent.height
-                    color: theme.textPrimary
-                    radius: 3
-                
-                    Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-                }
-            
-                Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-            }
-        }
-
-
-        Text { font.family: theme.fontFamily;
-            visible: root.exportCompleted && root.lastExportResult !== ""
-            Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-            wrapMode: Text.WordWrap
-            text: root.lastExportResult
-            color: theme.textSecondary
-            font.pixelSize: 11
-        
-            Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-        }
-
-
-
-
+        Item { Layout.fillWidth: true; implicitHeight: 4 }
     }
     }
     footer: Item {
-        implicitHeight: exportElapsedLabel.visible ? 100 : 72
-        Text {
-            id: exportElapsedLabel
-            objectName: "exportElapsedLabel"
-            visible: root.lastExportResult !== "" && !projectVm.isExporting
+        implicitHeight: footerColumn.implicitHeight + 24
+
+        ColumnLayout {
+            id: footerColumn
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.topMargin: 12
-            wrapMode: Text.WordWrap
-            text: "Tempo de exportação: " + root.formatExportDuration(projectVm.exportElapsedSeconds)
-            font.family: theme.fontFamily
-            font.pixelSize: 11
-            color: theme.textPrimary
-        
-            Behavior on color { enabled: theme.animationsEnabled; ColorAnimation { duration: theme.motionDuration; easing.type: Easing.OutCubic } }
-        }
-
-        RowLayout {
-            anchors.fill: parent
             anchors.margins: 12
-            anchors.topMargin: exportElapsedLabel.visible ? 40 : 12
-                        Layout.minimumWidth: 0
             spacing: 10
+
+            // Fica no rodapé fixo (fora da rolagem) para estar sempre visível durante a exportação.
+            ColumnLayout {
+                objectName: "exportProgressSection"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 6
+                visible: projectVm.isExporting || root.exportCompleted
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Text { font.family: theme.fontFamily;
+                        objectName: "exportStatusLabel"
+                        text: projectVm.exportStatus
+                        color: theme.textPrimary
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
+                    }
+                    Text { font.family: theme.fontFamily;
+                        objectName: "exportPercentLabel"
+                        text: Math.floor(projectVm.exportProgress * 100) + "%"
+                        color: theme.textPrimary
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+                }
+
+                Rectangle {
+                    objectName: "exportProgressBar"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    height: 8
+                    color: theme.surfaceHover
+                    border.color: theme.controlBorder
+                    border.width: 1
+                    radius: 4
+                    clip: true
+
+                    Rectangle {
+                        width: parent.width * Math.min(1.0, Math.max(0.0, projectVm.exportProgress))
+                        height: parent.height
+                        color: theme.textPrimary
+                        radius: 4
+                        Behavior on width { enabled: theme.animationsEnabled; NumberAnimation { duration: 120 } }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: projectVm.isExporting
+                    Text { font.family: theme.fontFamily;
+                        objectName: "exportTimingLabel"
+                        text: "Decorrido: " + root.formatExportDuration(projectVm.exportElapsedSeconds)
+                        color: theme.textSecondary
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
+                    }
+                    Text { font.family: theme.fontFamily;
+                        objectName: "exportRemainingLabel"
+                        text: projectVm.exportRemainingSeconds < 0
+                              ? "Calculando tempo restante..."
+                              : "Restante: ~" + root.formatExportDuration(projectVm.exportRemainingSeconds)
+                                + (projectVm.exportFramesPerSecond > 0
+                                   ? " · " + projectVm.exportFramesPerSecond.toFixed(1).replace(".", ",") + " qps" : "")
+                        color: theme.textPrimary
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                }
+            }
+
+            Text {
+                id: exportElapsedLabel
+                objectName: "exportElapsedLabel"
+                visible: root.lastExportResult !== "" && !projectVm.isExporting
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.WordWrap
+                text: "Tempo de exportação: " + root.formatExportDuration(projectVm.exportElapsedSeconds)
+                font.family: theme.fontFamily
+                font.pixelSize: 11
+                color: theme.textPrimary
+            }
+
+            Text { font.family: theme.fontFamily;
+                visible: root.exportCompleted && root.lastExportResult !== ""
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.WordWrap
+                text: root.lastExportResult
+                color: theme.textSecondary
+                font.pixelSize: 11
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 10
 
             Item { Layout.fillWidth: true
                         Layout.minimumWidth: 0 }
@@ -680,6 +692,7 @@ Dialog {
                     if (!projectVm.revealExportedFile())
                         root.lastExportResult = "Não foi possível abrir a pasta. Verifique se o arquivo exportado ainda existe.";
                 }
+            }
             }
         }
     }

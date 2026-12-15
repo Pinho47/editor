@@ -4590,11 +4590,35 @@ void ProjectViewModel::finishExport(bool success, const QString& message, const 
     m_backgroundPaused.store(m_isPlaying);
     m_exportElapsedSeconds = m_exportClock.isValid() ? m_exportClock.nsecsElapsed() / 1.0e9 : 0.0;
     m_exportClock.invalidate();
+    m_exportRemainingSeconds = success ? 0.0 : -1.0;
+    m_exportRateFrames = -1;
     m_exportedFilePath = success ? outputPath : QString();
     m_exportProgress = success ? 1.0 : 0.0;
     m_exportStatus = success ? QStringLiteral("Exportação concluída com sucesso!") : message;
     emit exportProgressChanged();
     emit exportFinished(success, message);
+}
+
+void ProjectViewModel::updateExportProgress(int64_t framesDone, int64_t totalFrames) {
+    if (!m_isExporting || totalFrames <= 0) return;
+    const double now = m_exportClock.isValid() ? m_exportClock.nsecsElapsed() / 1.0e9 : 0.0;
+    m_exportElapsedSeconds = now;
+    m_exportProgress = std::clamp(static_cast<double>(framesDone) / static_cast<double>(totalFrames), 0.0, 1.0);
+    // A velocidade é medida a partir do primeiro quadro (sem o tempo de abrir encoder/decoders)
+    // e suavizada, para que o tempo restante não oscile a cada atualização.
+    if (m_exportRateFrames < 0) {
+        m_exportRateFrames = framesDone;
+        m_exportRateSeconds = now;
+    } else if (now - m_exportRateSeconds >= 0.5 && framesDone > m_exportRateFrames) {
+        const double instant = static_cast<double>(framesDone - m_exportRateFrames) / (now - m_exportRateSeconds);
+        m_exportFramesPerSecond = m_exportFramesPerSecond > 0.0
+            ? m_exportFramesPerSecond * 0.8 + instant * 0.2 : instant;
+        m_exportRateFrames = framesDone;
+        m_exportRateSeconds = now;
+    }
+    m_exportRemainingSeconds = m_exportFramesPerSecond > 0.0
+        ? static_cast<double>(totalFrames - framesDone) / m_exportFramesPerSecond : -1.0;
+    emit exportProgressChanged();
 }
 
 bool ProjectViewModel::revealExportedFile() {
@@ -4625,6 +4649,9 @@ void ProjectViewModel::startExportWithOptions(const QString& outUrlOrPath, int w
     m_exportCanRetryOnCpu = false;
     m_exportClock.start();
     m_exportElapsedSeconds = 0.0;
+    m_exportRemainingSeconds = -1.0;
+    m_exportFramesPerSecond = 0.0;
+    m_exportRateFrames = -1;
     m_exportedFilePath.clear();
     if (width <= 0 || height <= 0 || width % 2 || height % 2 || !isValidProjectFps(fps)
         || bitrateMbps <= 0 || bitrateMbps > 500) {
@@ -5056,10 +5083,9 @@ void ProjectViewModel::startExportWithOptions(const QString& outUrlOrPath, int w
             const auto progressNow = ExportClock::now();
             if (f + 1 == totalFrames || progressNow - lastProgressUpdate >= std::chrono::milliseconds(50)) {
                 lastProgressUpdate = progressNow;
-                const double prog = static_cast<double>(f + 1) / totalFrames;
-                QMetaObject::invokeMethod(this, [this, prog]() {
-                    m_exportProgress = prog;
-                    emit exportProgressChanged();
+                const int64_t done = f + 1;
+                QMetaObject::invokeMethod(this, [this, done, totalFrames]() {
+                    updateExportProgress(done, totalFrames);
                 }, Qt::QueuedConnection);
             }
             recordStage(5);

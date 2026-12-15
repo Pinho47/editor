@@ -31,13 +31,48 @@ namespace editor::app {
 #ifdef _WIN32
 namespace {
 const char shader[] = R"HLSL(
-cbuffer Params : register(b0) { float4 colorSettings; float4 visual; };
+cbuffer Params : register(b0) { float4 colorSettings; float4 visual; float4 bounds; };
 Texture2D image : register(t0); SamplerState imageSampler : register(s0);
 struct V { float2 position : POSITION; float2 uv : TEXCOORD0; };
 struct P { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 P vs(V v) { P p; p.position=float4(v.position,0,1); p.uv=v.uv; return p; }
+float lanczos3(float x) {
+    x=abs(x);
+    if(x<1e-5) return 1;
+    if(x>=3) return 0;
+    float px=3.14159265*x;
+    return 3*sin(px)*sin(px/3)/(px*px);
+}
+// Ampliação: Lanczos-3 (6x6 taps), restrito à área de recorte da camada.
+// Redução: amostrador anisotrópico com mipmaps.
+float4 sampleImage(float2 uv) {
+    float w,h; image.GetDimensions(w,h);
+    float2 size=float2(w,h);
+    float2 gx=ddx(uv), gy=ddy(uv);
+    float2 footprint=max(abs(gx*size),abs(gy*size));
+    if(visual.w<.5 || max(footprint.x,footprint.y)>.999) return image.SampleGrad(imageSampler,uv,gx,gy);
+    float2 position=uv*size-.5;
+    float2 origin=floor(position);
+    float2 f=position-origin;
+    int2 lo=int2(floor(bounds.xy*size+.001));
+    int2 hi=max(lo,int2(ceil(bounds.zw*size-.001))-1);
+    float wx[6], wy[6];
+    [unroll] for(int k=0;k<6;++k) { wx[k]=lanczos3(k-2-f.x); wy[k]=lanczos3(k-2-f.y); }
+    float4 sum=0; float total=0;
+    [unroll] for(int j=0;j<6;++j) {
+        [unroll] for(int i=0;i<6;++i) {
+            int2 texel=clamp(int2(origin)+int2(i-2,j-2),lo,hi);
+            float weight=wx[i]*wy[j];
+            sum+=image.Load(int3(texel,0))*weight; total+=weight;
+        }
+    }
+    float4 c=sum/total;
+    c.a=saturate(c.a);
+    c.rgb=clamp(c.rgb,0,c.a);
+    return c;
+}
 float4 ps(P p) : SV_Target {
-    float4 c=image.Sample(imageSampler,p.uv);
+    float4 c=sampleImage(p.uv);
     float3 rgb=c.a>1e-5 ? saturate(c.rgb/c.a) : float3(0,0,0);
     rgb*=exp2(colorSettings.x);
     float temperature=visual.z*.18;
@@ -161,7 +196,7 @@ struct GpuPreviewRenderer::Impl {
         D3D11_BUFFER_DESC buffer{}; buffer.ByteWidth=sizeof(float)*4*4; buffer.Usage=D3D11_USAGE_DYNAMIC;
         buffer.BindFlags=D3D11_BIND_VERTEX_BUFFER; buffer.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
         if(FAILED(device->CreateBuffer(&buffer,nullptr,&vertices))) return false;
-        buffer.ByteWidth=32; buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        buffer.ByteWidth=48; buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         if(FAILED(device->CreateBuffer(&buffer,nullptr,&constants))) return false;
         D3D11_SAMPLER_DESC sampling{}; sampling.Filter=D3D11_FILTER_ANISOTROPIC;
         sampling.MaxAnisotropy=8;
@@ -279,8 +314,9 @@ struct GpuPreviewRenderer::Impl {
         QSize imageSize=TimelineCompositor::fitInside(layer.mediaSize.width(),layer.mediaSize.height(),scene.size.width(),scene.size.height());
         QRectF picture((scene.size.width()-imageSize.width())*.5,(scene.size.height()-imageSize.height())*.5,imageSize.width(),imageSize.height());
         QTransform transform; float opacity=clip.opacityAt(scene.time);
-        float settings[8]={static_cast<float>(clip.colorExposure),static_cast<float>(1+clip.colorContrast),
-            static_cast<float>(1+clip.colorSaturation),static_cast<float>(clip.effectPreset),static_cast<float>(clip.vignette),opacity,static_cast<float>(clip.colorTemperature),0};
+        float settings[12]={static_cast<float>(clip.colorExposure),static_cast<float>(1+clip.colorContrast),
+            static_cast<float>(1+clip.colorSaturation),static_cast<float>(clip.effectPreset),static_cast<float>(clip.vignette),opacity,static_cast<float>(clip.colorTemperature),
+            clip.isText ? 0.f : 1.f,0,0,1,1};
         QRectF uv(clip.cropLeft,clip.cropTop,1-clip.cropLeft-clip.cropRight,1-clip.cropTop-clip.cropBottom);
         if(clip.isText) {
             const auto state=TimelineCompositor::textDrawState(clip,(scene.time-clip.timelineStart).toSeconds(),scene.size.width(),scene.size.height());
@@ -328,9 +364,12 @@ struct GpuPreviewRenderer::Impl {
                 const double nativeWidth=swapped ? nativeFrame->height : nativeFrame->width;
                 const double nativeHeight=swapped ? nativeFrame->width : nativeFrame->height;
                 const double nativeLimit=std::min(nativeWidth/imageSize.width(),nativeHeight/imageSize.height());
-                const double zoom=std::clamp(clip.maxScale(),1.0,std::max(1.0,nativeLimit));
+                // O processador de vídeo D3D11 só converte cor e reduz; nunca amplia, porque o
+                // escalonador do driver é praticamente bilinear. A ampliação acima da resolução
+                // nativa fica com o Lanczos do shader, preservando o detalhe da fonte.
+                const double zoom=std::max(1.0,clip.maxScale());
                 const double textureLimit=std::min(8192.0/imageSize.width(),8192.0/imageSize.height());
-                const double factor=std::min(zoom,std::max(1.0,textureLimit));
+                const double factor=std::min({zoom,std::max(1.0,textureLimit),nativeLimit});
                 processedSize=QSize(std::max(2,static_cast<int>(std::lround(imageSize.width()*factor))),
                                     std::max(2,static_cast<int>(std::lround(imageSize.height()*factor))));
             }
@@ -357,6 +396,8 @@ struct GpuPreviewRenderer::Impl {
                 source.key=image.cacheKey();
             }
         }
+        settings[8]=static_cast<float>(uv.left()); settings[9]=static_cast<float>(uv.top());
+        settings[10]=static_cast<float>(uv.right()); settings[11]=static_cast<float>(uv.bottom());
         const QRectF cropped(picture.x()+picture.width()*uv.x(),picture.y()+picture.height()*uv.y(),picture.width()*uv.width(),picture.height()*uv.height());
         const QPointF corners[]={cropped.topLeft(),cropped.bottomLeft(),cropped.topRight(),cropped.bottomRight()};
         const QPointF uvs[]={uv.topLeft(),uv.bottomLeft(),uv.topRight(),uv.bottomRight()};

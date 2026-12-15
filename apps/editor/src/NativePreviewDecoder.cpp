@@ -95,7 +95,7 @@ QImage nativePreviewImage(const NativePreviewFrame& source,QSize size) {
         return image;
     }
     const int scalerFlags=(scaledSize.width()<frame->width||scaledSize.height()<frame->height)
-        ?(SWS_AREA|SWS_ACCURATE_RND):(SWS_BICUBIC|SWS_ACCURATE_RND);
+        ?(SWS_AREA|SWS_ACCURATE_RND):(SWS_LANCZOS|SWS_ACCURATE_RND|SWS_FULL_CHR_H_INT);
     struct ScalerHolder { SwsContext* context{}; ~ScalerHolder() { sws_freeContext(context); } };
     thread_local ScalerHolder holder;
     holder.context=sws_getCachedContext(holder.context,frame->width,frame->height,static_cast<AVPixelFormat>(frame->format),

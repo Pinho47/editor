@@ -917,11 +917,23 @@ int main(int argc, char* argv[]) {
     const fs::path outVideo = fs::temp_directory_path() /
         ("vm_export_test_" + QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString() + ".mp4");
     QString exportMessage;
+    double lastLiveElapsed = 0.0;
+    bool liveTimingConsistent = true;
+    const auto liveTiming = QObject::connect(&vm, &editor::app::ProjectViewModel::exportProgressChanged, &vm, [&] {
+        if (!vm.isExporting()) return;
+        // Tempo decorrido ao vivo nunca regride; a estimativa é negativa (calculando) ou finita.
+        liveTimingConsistent = liveTimingConsistent && vm.exportElapsedSeconds() + 1e-9 >= lastLiveElapsed
+            && std::isfinite(vm.exportRemainingSeconds()) && vm.exportFramesPerSecond() >= 0.0;
+        lastLiveElapsed = vm.exportElapsedSeconds();
+    });
     const bool exportSucceeded = waitForExport(vm, [&] {
         vm.startExport(QString::fromStdString(outVideo.string()), 640, 360, 30, 2, false);
     }, exportMessage);
+    QObject::disconnect(liveTiming);
     assert(exportSucceeded);
+    assert(liveTimingConsistent);
     assert(vm.exportElapsedSeconds()>0.0);
+    assert(vm.exportRemainingSeconds()==0.0);
     assert(QFileInfo(vm.exportedFilePath()).canonicalFilePath()
         == QFileInfo(QString::fromStdString(outVideo.string())).canonicalFilePath());
     assert(fs::exists(outVideo));

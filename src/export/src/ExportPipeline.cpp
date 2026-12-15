@@ -103,33 +103,51 @@ bool isHardwareEncoder(const std::string& ffmpegName) {
         || ffmpegName.find("_qsv") != std::string::npos;
 }
 
-void applyEncoderOptions(AVCodecContext* ctx, const std::string& encName) {
+// tier 0: máxima qualidade (presets lentos, lookahead, AQ temporal, B-frames como referência).
+// tier 1: conjunto conservador aceito por drivers/GPUs mais antigos; usado se o tier 0 não abrir.
+void applyEncoderOptions(AVCodecContext* ctx, const std::string& encName, int tier) {
     if (!ctx || !ctx->priv_data) return;
     const auto set = [&](const char* key, const char* value) {
         const int result = av_opt_set(ctx->priv_data, key, value, 0);
         if (result < 0) std::cerr << "[Export] " << encName << ": opção " << key << "=" << value << " ignorada\n";
     };
-     
+    const bool best = tier == 0;
     if (encName.find("_nvenc") != std::string::npos) {
+        // Medido em 4K60 (RTX 3050): p4 + fullres/lookahead/AQ temporal empata com p7 em PSNR
+        // e é ~1,8x mais rápido; o ganho real vem do passe completo e do lookahead.
         set("preset", "p4");
         set("tune", "hq");
         set("rc", "vbr");
-        set("multipass", "qres");
+        set("multipass", best ? "fullres" : "qres");
         set("spatial-aq", "1");
+        if (best) {
+            set("temporal-aq", "1");
+            set("rc-lookahead", "32");
+            if (encName != "av1_nvenc") set("b_ref_mode", "middle");
+        }
+        if (encName == "h264_nvenc") set("profile", "high");
+        else if (encName == "hevc_nvenc") set("profile", "main");
     } else if (encName == "libx264") {
-        set("preset", "veryfast");
-        set("aq-mode", "2");
+        set("preset", best ? "medium" : "veryfast");
+        set("profile", "high");
+        set("aq-mode", best ? "3" : "2");
     } else if (encName == "libx265") {
-        set("preset", "veryfast");
+        set("preset", best ? "fast" : "veryfast");
+        if (best) set("x265-params", "aq-mode=3");
     } else if (encName.find("_amf") != std::string::npos) {
         set("usage", "transcoding");
         set("quality", "quality");
+        if (best) {
+            set("rc", "vbr_peak");
+            set("preanalysis", "1");
+            if (encName != "av1_amf") set("vbaq", "1");
+        }
     } else if (encName.find("_qsv") != std::string::npos) {
-        set("preset", "medium");
+        set("preset", best ? "veryslow" : "medium");
     } else if (encName == "libaom-av1") {
-        set("cpu-used", "6");
+        set("cpu-used", best ? "5" : "6");
     } else if (encName == "libsvtav1") {
-        set("preset", "8");
+        set("preset", best ? "7" : "8");
     }
 }
 
@@ -257,7 +275,7 @@ core::Result<void> ExportPipeline::initialize(const ExportSettings& settings, AV
     std::string lastOpenError;
 
     AVCodecContext* tmpCtx = nullptr;
-    const auto configure = [&](AVCodecContext* ctx, int64_t bitRate, AVPixelFormat pixFmt) {
+    const auto configure = [&](AVCodecContext* ctx, int64_t bitRate, AVPixelFormat pixFmt, int tier) {
         ctx->width = m_settings.width;
         ctx->height = m_settings.height;
         ctx->time_base = AVRational{
@@ -278,11 +296,14 @@ core::Result<void> ExportPipeline::initialize(const ExportSettings& settings, AV
         }
         ctx->bit_rate = bitRate;
         if (!m_settings.intraOnly && codec != "av1") {
-            ctx->rc_max_rate = bitRate + bitRate / 2;
+            // Picos de até 2x a média preservam detalhe em cenas de movimento rápido
+            // (onde o VBR mais apertado borrava o quadro inteiro).
+            const int64_t peak = tier == 0 ? bitRate * 2 : bitRate + bitRate / 2;
+            ctx->rc_max_rate = std::min<int64_t>(peak, INT_MAX);
             ctx->rc_buffer_size = static_cast<int>(std::min<int64_t>(bitRate * 2, INT_MAX));
         }
         ctx->gop_size = m_settings.intraOnly ? 1 : static_cast<int>(std::max(1.0, m_settings.fps.toDouble()));
-        ctx->max_b_frames = m_settings.intraOnly || codec == "av1" ? 0 : 2;
+        ctx->max_b_frames = m_settings.intraOnly || codec == "av1" ? 0 : (tier == 0 ? 3 : 2);
         const bool exportHd = m_settings.height >= 720;
         ctx->color_range = AVCOL_RANGE_MPEG;
         ctx->colorspace = exportHd ? AVCOL_SPC_BT709 : AVCOL_SPC_BT470BG;
@@ -300,26 +321,34 @@ core::Result<void> ExportPipeline::initialize(const ExportSettings& settings, AV
             triedList += encName + " (nao compilado); ";
             continue;
         }
-        tmpCtx = avcodec_alloc_context3(enc);
-        if (!tmpCtx) {
-            triedList += encName + " (falha ao alocar); ";
-            continue;
-        }
-        configure(tmpCtx,
-                  static_cast<int64_t>(m_settings.bitrateMbps) * 1000 * 1000,
-                  isHardwareEncoder(encName) ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P);
-        applyEncoderOptions(tmpCtx, encName);
+        for (int tier = 0; tier < 2 && !chosenEncoder; ++tier) {
+            tmpCtx = avcodec_alloc_context3(enc);
+            if (!tmpCtx) {
+                triedList += encName + " (falha ao alocar); ";
+                break;
+            }
+            configure(tmpCtx,
+                      static_cast<int64_t>(m_settings.bitrateMbps) * 1000 * 1000,
+                      isHardwareEncoder(encName) ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P, tier);
+            applyEncoderOptions(tmpCtx, encName, tier);
 
-        ret = avcodec_open2(tmpCtx, enc, nullptr);
-        if (ret >= 0) {
-            chosenEncoder = enc;
-            chosenName = encName;
-            break;
+            ret = avcodec_open2(tmpCtx, enc, nullptr);
+            if (ret >= 0) {
+                chosenEncoder = enc;
+                chosenName = encName;
+                break;
+            }
+            lastOpenError = avErrToStr(ret);
+            if (tier == 0) {
+                std::cerr << "[Export] " << encName << ": perfil de qualidade máxima recusado ("
+                          << lastOpenError << "), tentando perfil compatível\n";
+            } else {
+                triedList += encName + " (" + lastOpenError + "); ";
+            }
+            avcodec_free_context(&tmpCtx);
+            tmpCtx = nullptr;
         }
-        lastOpenError = avErrToStr(ret);
-        triedList += encName + " (" + lastOpenError + "); ";
-        avcodec_free_context(&tmpCtx);
-        tmpCtx = nullptr;
+        if (chosenEncoder) break;
     }
 
     if (!chosenEncoder || !tmpCtx) {
