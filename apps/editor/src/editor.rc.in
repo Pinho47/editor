@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: 2026 Pinho
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma code_page(65001)
+#include <windows.h>
+
+IDI_ICON1 ICON "@EDITOR_ICON_PATH@"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION  @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041604B0"
+        BEGIN
+            VALUE "CompanyName",      "Pinho"
+            VALUE "FileDescription",  "Editor de Vídeo"
+            VALUE "FileVersion",      "@PROJECT_VERSION@.0"
+            VALUE "InternalName",     "editor"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 Pinho — GPL-3.0-or-later"
+            VALUE "OriginalFilename", "editor.exe"
+            VALUE "ProductName",      "Editor"
+            VALUE "ProductVersion",   "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0416, 1200
+    END
+END

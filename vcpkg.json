@@ -1,0 +1,13 @@
+{
+  "name": "editor",
+  "version-string": "0.1.4",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    "libsodium",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": ["avcodec", "avformat", "swresample", "swscale", "gpl", "x264", "x265", "nvcodec", "amf", "qsv"]
+    }
+  ]
+}
